@@ -1367,6 +1367,11 @@ read it as specified in the :file:`hydro.namelist` file.
    -  Maximum reservoir height at full storage (`m`), `h_{max}` in equations above or ``LkMxE`` in :file:`LAKEPARM.nc`
    -  Dam length specified as a multiplier on weir length (`dimensionless`), `Dam_Length` in :file:`LAKEPARM.nc`
 
+The weir and orifice coefficients may optionally vary by day of year to
+represent seasonal changes in reservoir operations, as described in
+Section :ref:`3.7.1 <section-3.7.1>`. All other lake/reservoir parameters are
+constant in time.
+
 For the gridded channel routing option, the lake/reservoir routing options
 require lake objects to be defined and properly indexed as a data
 field in the high resolution terrain routing :file:`Fulldom_hires.nc`
@@ -1434,6 +1439,124 @@ and :ref:`5.6 <section-5.6>`.
 
 -  :file:`LAKEPARM.nc` netCDF file - Specifies lake parameters for each lake
    object specified.
+
+.. _section-3.7.1:
+
+3.7.1 Time-varying (day-of-year) weir and orifice coefficients
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Many reservoirs are operated differently through the year, for example
+holding water during a refill season and releasing more during a
+drawdown season. To approximate this, the weir coefficient (``WeirC``)
+and orifice coefficient (``OrificeC``) in :file:`LAKEPARM.nc` can be
+given as a daily climatology of 365 values per lake instead of a single
+value. The model uses the coefficients for the current day of the year
+when it computes weir and orifice outflow (equations 3.29 and 3.30).
+
+No namelist changes are needed. The model checks the shape of each
+variable when it reads :file:`LAKEPARM.nc` (set by ``route_lake_f`` in
+:file:`hydro.namelist`):
+
+-  **One dimension** (lakes): the traditional format. The single value
+   is used on every day of the year, so existing :file:`LAKEPARM.nc`
+   files work as before.
+-  **Two dimensions** (day of year, lakes): one value per lake for each
+   day of the year. In netCDF (C) dimension order the day-of-year
+   dimension comes first and must have a length of exactly 365. The
+   lake dimension must be the same length as the other variables in the
+   file. The model does not check dimension names; ``WeirC(doy,
+   feature_id)`` is a typical choice.
+
+``WeirC`` and ``OrificeC`` are read separately, so one can be
+time-varying while the other stays one-dimensional. If a
+two-dimensional variable does not have the expected shape, or either
+variable has more than two dimensions, the model stops with an error
+when it reads the file.
+
+A time-varying ``OrificeC`` would appear in ``ncdump -h`` output like
+this:
+
+.. code-block:: none
+
+   dimensions:
+           feature_id = 1506 ;
+           doy = 365 ;
+   variables:
+           float WeirC(feature_id) ;
+           float OrificeC(doy, feature_id) ;
+           ...
+
+**Selecting the daily value**
+
+At each channel routing step the model computes the day of year (1–365,
+or 1–366 in leap years) from the model date at the start of the step,
+and uses the coefficient at that position along the day-of-year
+dimension. Index 1 is January 1. The model does not use the calendar
+date itself, so in leap years:
+
+-  from March 1 onward, each date uses the entry one position later
+   than it would in a common year (for example, March 1 is day 61 in a
+   leap year and day 60 otherwise), and
+-  December 31 (day 366) reuses the day-365 value.
+
+Coefficients that change smoothly from day to day are not affected
+much by this one-day offset. If a coefficient changes sharply on a
+particular date, expect the change to happen one day earlier in leap
+years.
+
+**Applicability**
+
+-  Time-varying coefficients apply to level-pool routing for both
+   reach-based (``channel_option = 1`` or ``2``) and gridded
+   (``channel_option = 3``) channel routing. They also apply to the
+   level-pool component that the persistence and RFC-forecast
+   reservoir data assimilation types (``lake_option = 3``) use.
+-  They are only available with the netCDF :file:`LAKEPARM.nc` format.
+   The text-based lake parameter table can only hold one value per
+   lake, which is used on every day.
+-  Coefficients are only read from :file:`LAKEPARM.nc`; they are not
+   written to or read from restart files. You can change the daily
+   values between runs without regenerating restart files.
+
+**Creating a time-varying LAKEPARM.nc**
+
+The GIS pre-processing tools write one-dimensional coefficients. To make
+them time-varying, expand them to 365 days and edit the values you need.
+The Python example below uses `xarray <https://xarray.dev>`_ to do this
+for ``OrificeC``:
+
+.. code-block:: python
+
+   import numpy as np
+   import xarray as xr
+
+   with xr.open_dataset("LAKEPARM.nc") as src:
+       ds = src.load()
+
+   lake_dim = ds["OrificeC"].dims[0]   # e.g. "feature_id"
+
+   # Start from the static value repeated for every day: shape (365, nlakes)
+   orificec = np.tile(ds["OrificeC"].values, (365, 1))
+
+   # Example: halve the orifice coefficient of the first lake from
+   # June 1 to August 31 (day of year 152-243 in a common year).
+   # Day of year d is at array index d-1.
+   orificec[151:243, 0] *= 0.5
+
+   ds["OrificeC"] = xr.DataArray(orificec, dims=("doy", lake_dim),
+                                 attrs=ds["OrificeC"].attrs)
+   ds.to_netcdf("LAKEPARM_daily.nc")
+
+Then set ``route_lake_f`` in :file:`hydro.namelist` to the new file. Do
+the same for ``WeirC`` if it should vary too.
+
+.. rubric:: Relevant code modules:
+
+:file:`Routing/module_HYDRO_io.F90` (``read_route_lake_netcdf``, ``get_2d_netcdf_real``)
+
+:file:`Routing/module_channel_routing.F90`
+
+:file:`Routing/Reservoirs/Level_Pool/module_levelpool.F90`
 
 .. _section-3.8:
 
