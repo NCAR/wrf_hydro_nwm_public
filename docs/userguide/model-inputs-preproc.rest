@@ -501,6 +501,12 @@ the *WRF-Hydro GIS Pre-processing Toolkit*. See Appendix
 :ref:`A14 <section-a14>` for descriptions of the variables within the
 :file:`LAKEPARM.nc` file.
 
+The weir and orifice coefficients (``WeirC`` and ``OrificeC``) can be
+given either as a single value per lake or as 365 daily values per lake,
+so that reservoir releases can follow a seasonal operating pattern. See
+Section :ref:`3.7.1 <section-3.7.1>` for the required file layout and an
+example of converting an existing :file:`LAKEPARM.nc` file.
+
 .. _section-5.7:
 
 5.7 Specification of meteorological forcing data

@@ -2240,18 +2240,22 @@ Variables within the `LAKEPARM.nc` file are described in the tables below.
    | lake_id            | Lake index (consecutively from 1 to n # of      |
    |                    | lakes)                                          |
    +--------------------+-------------------------------------------------+
-   | LkArea             | Area [:math:`km^2`]                              |
+   | LkArea             | Area [:math:`km^2`]                             |
    +--------------------+-------------------------------------------------+
    | LkMxE              | Elevation of maximum lake height [:math:`m`,    |
    |                    | AMSL]                                           |
    +--------------------+-------------------------------------------------+
-   | WeirC              | Weir coefficient (ranges from zero to one)      |
+   | WeirC              | Weir coefficient (ranges from zero to one).     |
+   |                    | Either one value per lake, or 365 daily values  |
+   |                    | per lake (see :ref:`3.7.1 <section-3.7.1>`)     |
    +--------------------+-------------------------------------------------+
    | WeirL              | Weir length [:math:`m`]                         |
    +--------------------+-------------------------------------------------+
    | WeirE              | Weir elevation [:math:`m`, AMSL]                |
    +--------------------+-------------------------------------------------+
-   | OrificeC           | Orifice coefficient (ranges from zero to one)   |
+   | OrificeC           | Orifice coefficient (ranges from zero to one).  |
+   |                    | Either one value per lake, or 365 daily values  |
+   |                    | per lake (see :ref:`3.7.1 <section-3.7.1>`)     |
    +--------------------+-------------------------------------------------+
    | OrificeA           | Orifice area [:math:`m^2`]                      |
    +--------------------+-------------------------------------------------+
