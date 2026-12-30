@@ -10700,32 +10700,88 @@ end subroutine output_chrt2
       OUTLAKEID(1:NLINKSL)  = TO_NODE(1:NLINKSL)
 
  !! find the links that flow into lakes (e.g. TYPEL = 3), and update the TO_NODE, so that links flow into the lake reach
-        DO i = 1, NLAKES
-          DO k = 1, NLINKSL
-             do m = 1, gToNodeOut(k,1)
+ !! A hash lookup replaces the O(NLAKES*NLINKSL) scan; only one lake can match each link, so
+ !! results are unchanged. Falls back to the original loop if LAKEIDM has duplicates.
+      block
+        type(hash_t) :: lake_hash
+        integer(kind=int64) :: lval
+        logical :: lfound, lakeids_unique
+        integer :: ii
+
+        lakeids_unique = .true.
+        if (NLAKES > 0) then
+           call lake_hash%set_all_idx(LAKEIDM(1:NLAKES), NLAKES)
+           do ii = 1, NLAKES
+              call lake_hash%get(LAKEIDM(ii), lval, lfound)
+              if ((.not. lfound) .or. (int(lval) /= ii)) then
+                 lakeids_unique = .false.
+                 exit
+              endif
+           end do
+        endif
+
+        if (lakeids_unique) then
+
+           do k = 1, NLINKSL
+              do m = 1, gToNodeOut(k,1)
                  j = gToNodeOut(k,m+1)
-                 if( (tmpTO_NODE(j) .eq. LINKID(k) ) .and. &
-                     (LAKEIDA(k) .lt. 0 .and. tmpLAKEIDA(j) .eq. LAKEIDM(i))) then
-                     tmpTYPEL(j) = 1  !this is the link flowing out of the lake
-                     tmpOUTLAKEID(j) = tmpLAKEIDA(j) !tmpLINKID(j) ! Wei Check
-                     LAKELINKID(i) = ind(j)
-!                    write(61,*) tmpTO_NODE(j),tmpLAKEIDA(j),LAKEIDA(k),LAKELINKID(i)
-!                    call flush(61)
-                 elseif( (tmpTO_NODE(j) .eq. LINKID(k)) .and. &
-                     (tmpLAKEIDA(j) .lt. 0 .and. LAKEIDA(k) .gt. 0) .and. &
-                     (LAKEIDA(k) .eq. LAKEIDM(i)) ) then
-                     tmpTYPEL(j) = 3 !type_3 inflow link to lake
-                     tmpOUTLAKEID(j) = LAKEIDM(i) !Wei Check
-!                    write(62,*) tmpTO_NODE(j),tmpOUTLAKEID(j),LAKEIDM(i)
-!                    call flush(62)
-                 elseif (tmpLAKEIDA(j) .eq. LAKEIDM(i) .and. tmpTYPEL(j) .ne. 1) then
-                     tmpTYPEL(j) = 2 ! internal lake linkd
-                     !! print the following to get the list of links which are ignored bc they are internal to lakes.
-                     !print*,'Ndg: tmpLAKEIDA(j):', tmpLAKEIDA(j)
+                 if (tmpLAKEIDA(j) .lt. 0) then
+                    ! only branch 2 can fire
+                    if ( (tmpTO_NODE(j) .eq. LINKID(k)) .and. (LAKEIDA(k) .gt. 0) ) then
+                       call lake_hash%get(LAKEIDA(k), lval, lfound)
+                       if (lfound) then
+                          i = int(lval)
+                          tmpTYPEL(j)     = 3 !type_3 inflow link to lake
+                          tmpOUTLAKEID(j) = LAKEIDM(i)
+                       endif
+                    endif
+                 else
+                    ! only branches 1 and 3 can fire
+                    call lake_hash%get(tmpLAKEIDA(j), lval, lfound)
+                    if (lfound) then
+                       i = int(lval)
+                       if ( (tmpTO_NODE(j) .eq. LINKID(k)) .and. (LAKEIDA(k) .lt. 0) ) then
+                          tmpTYPEL(j)     = 1  !this is the link flowing out of the lake
+                          tmpOUTLAKEID(j) = tmpLAKEIDA(j)
+                          LAKELINKID(i)   = ind(j)
+                       elseif (tmpTYPEL(j) .ne. 1) then
+                          tmpTYPEL(j) = 2 ! internal lake link
+                       endif
+                    endif
                  endif
-            END DO
-          END DO
-       END DO
+              end do
+           end do
+
+        else
+#ifdef HYDRO_D
+           write(6,*) "nhdLakeMap_mpp: duplicate LAKEIDM detected, using the original O(NLAKES*NLINKSL) loop"
+           call flush(6)
+#endif
+           do i = 1, NLAKES
+             do k = 1, NLINKSL
+                do m = 1, gToNodeOut(k,1)
+                    j = gToNodeOut(k,m+1)
+                    if( (tmpTO_NODE(j) .eq. LINKID(k) ) .and. &
+                        (LAKEIDA(k) .lt. 0 .and. tmpLAKEIDA(j) .eq. LAKEIDM(i))) then
+                        tmpTYPEL(j) = 1  !this is the link flowing out of the lake
+                        tmpOUTLAKEID(j) = tmpLAKEIDA(j) !tmpLINKID(j) ! Wei Check
+                        LAKELINKID(i) = ind(j)
+                    elseif( (tmpTO_NODE(j) .eq. LINKID(k)) .and. &
+                        (tmpLAKEIDA(j) .lt. 0 .and. LAKEIDA(k) .gt. 0) .and. &
+                        (LAKEIDA(k) .eq. LAKEIDM(i)) ) then
+                        tmpTYPEL(j) = 3 !type_3 inflow link to lake
+                        tmpOUTLAKEID(j) = LAKEIDM(i) !Wei Check
+                    elseif (tmpLAKEIDA(j) .eq. LAKEIDM(i) .and. tmpTYPEL(j) .ne. 1) then
+                        tmpTYPEL(j) = 2 ! internal lake linkd
+                    endif
+               end do
+             end do
+          end do
+        endif
+
+        if (NLAKES > 0) call lake_hash%clear()
+      end block
+
 
 !yw       call sum_int1d(LAKELINKID, NLAKES)
        call updateLake_seqInt8(LAKELINKID,nlakes,tmpLAKELINKID)
@@ -10779,13 +10835,42 @@ end subroutine output_chrt2
       allocate(gOUTLAKEID(gNLINKSL))
       call gBcastValue(TYPEL,gTYPEL)
       call gBcastValue(OUTLAKEID,gOUTLAKEID)
-       DO i = 1, NLINKSL
-        DO j = 1, gNLINKSL
-            if(TYPEL(i) .eq. 3 .and. gTYPEL(j) .eq. 1 .and. (gOUTLAKEID(j) .eq. OUTLAKEID(i))) then
-              TO_NODE(i) = gLINKID(j)  !   OUTLAKEID(i)
-            endif
-        ENDDO
-       ENDDO
+
+      ! Replaces an O(NLINKSL*gNLINKSL) double loop: hash each outlet link (TYPEL==1)
+      ! by its lake ID, then look up each inflow link (TYPEL==3). Each lake has one outlet.
+      block
+        type(hash_t) :: outlet_hash
+        integer(kind=int64), allocatable :: outletKeys(:), outletVals(:)
+        integer(kind=int64) :: outVal
+        integer :: nOutlets
+        logical :: outletFound
+
+        nOutlets = count(gTYPEL(1:gNLINKSL) .eq. 1)
+        allocate(outletKeys(max(nOutlets,1)))
+        allocate(outletVals(max(nOutlets,1)))
+        nOutlets = 0
+        do j = 1, gNLINKSL
+           if (gTYPEL(j) .eq. 1) then
+              nOutlets = nOutlets + 1
+              outletKeys(nOutlets) = gOUTLAKEID(j)
+              outletVals(nOutlets) = gLINKID(j)
+           endif
+        end do
+
+        if (nOutlets .gt. 0) then
+           call outlet_hash%set_all(outletKeys(1:nOutlets), outletVals(1:nOutlets))
+           do i = 1, NLINKSL
+              if (TYPEL(i) .eq. 3) then
+                 call outlet_hash%get(OUTLAKEID(i), outVal, outletFound)
+                 if (outletFound) TO_NODE(i) = outVal
+              endif
+           end do
+           call outlet_hash%clear()
+        endif
+
+        deallocate(outletKeys, outletVals)
+      end block
+
       deallocate(gLINKID)
       deallocate(gTYPEL)
       deallocate(gOUTLAKEID)
@@ -10970,24 +11055,73 @@ end subroutine output_chrt2
 
         tmpLAKELINKID = LAKELINKID
 !       LAKELINKID = 0
-        DO i = 1, NLAKES
-          DO k = 1, NLINKSL
-             do m = 1, gToNodeOut(k,1)
+ !! A hash lookup replaces the O(NLAKES*NLINKSL) scan and keeps k ascending for each
+ !! lake, so results are unchanged. Falls back to the original loop if LAKEIDM has duplicates.
+      block
+        type(hash_t) :: lake_hash
+        integer(kind=int64) :: lval
+        logical :: lfound, lakeids_unique
+        integer :: ii
+
+        lakeids_unique = .true.
+        if (NLAKES > 0) then
+           call lake_hash%set_all_idx(LAKEIDM(1:NLAKES), NLAKES)
+           do ii = 1, NLAKES
+              call lake_hash%get(LAKEIDM(ii), lval, lfound)
+              if ((.not. lfound) .or. (int(lval) /= ii)) then
+                 lakeids_unique = .false.
+                 exit
+              endif
+           end do
+        endif
+
+        if (lakeids_unique) then
+           do k = 1, NLINKSL
+              if (LAKEIDA(k) .ge. 0) cycle
+              do m = 1, gToNodeOut(k,1)
                  j = gToNodeOut(k,m+1)
-                 if( (tmpTO_NODE(j) .eq. LINKID(k) ) .and. &
-                     (LAKEIDA(k) .lt. 0 .and. tmpLAKEIDA(j) .eq. LAKEIDM(i))) then
-                     if(LAKELINKID(i) .gt. 0) then
-                         LAKELINKID(i) = -999
+                 if (tmpTO_NODE(j) .ne. LINKID(k)) cycle
+                 if (tmpLAKEIDA(j) .lt. 0) cycle
+                 call lake_hash%get(tmpLAKEIDA(j), lval, lfound)
+                 if (.not. lfound) cycle
+                 i = int(lval)
+                 if(LAKELINKID(i) .gt. 0) then
+                     LAKELINKID(i) = -999
 #ifdef HYDRO_D
-                         write(6,*) "remove the lake  LAKEIDM(i) ", i, LAKEIDM(i)
-                         call flush(6)
+                     write(6,*) "remove the lake  LAKEIDM(i) ", i, LAKEIDM(i)
+                     call flush(6)
 #endif
-                     endif
-                     if(LAKELINKID(i) .eq. 0) LAKELINKID(i) = ind(j)
                  endif
-            END DO
-          END DO
-       END DO
+                 if(LAKELINKID(i) .eq. 0) LAKELINKID(i) = ind(j)
+              end do
+           end do
+        else
+#ifdef HYDRO_D
+           write(6,*) "nhdLakeMap_scan: duplicate LAKEIDM detected, using the original O(NLAKES*NLINKSL) loop"
+           call flush(6)
+#endif
+           do i = 1, NLAKES
+             do k = 1, NLINKSL
+                do m = 1, gToNodeOut(k,1)
+                    j = gToNodeOut(k,m+1)
+                    if( (tmpTO_NODE(j) .eq. LINKID(k) ) .and. &
+                        (LAKEIDA(k) .lt. 0 .and. tmpLAKEIDA(j) .eq. LAKEIDM(i))) then
+                        if(LAKELINKID(i) .gt. 0) then
+                            LAKELINKID(i) = -999
+#ifdef HYDRO_D
+                            write(6,*) "remove the lake  LAKEIDM(i) ", i, LAKEIDM(i)
+                            call flush(6)
+#endif
+                        endif
+                        if(LAKELINKID(i) .eq. 0) LAKELINKID(i) = ind(j)
+                    endif
+               end do
+             end do
+          end do
+        endif
+
+        if (NLAKES > 0) call lake_hash%clear()
+      end block
 !yw        call match1dLake(LAKELINKID, NLAKES, -999)
 
 !yw double check
@@ -10995,22 +11129,57 @@ end subroutine output_chrt2
       call ReachLS_decomp(gtoLakeId_g,gtoLakeId)
 
        lakemask = 0
-       DO k = 1, NLINKSL
-          if(LAKEIDA(k) .gt. 0) then
-             DO i = 1, NLAKES
-                if(gtoLakeId(k) .eq. LAKEIDM(i) )  then
-                    goto 992
-                endif
-             enddo
-             DO i = 1, NLAKES
-                if(LAKEIDA(k) .eq. LAKEIDM(i) )  then
-                     lakemask(i) = lakemask(i) + 1
-                      goto 992
-                endif
-             enddo
-992          continue
-          endif
-       enddo
+ !! Hash lookups replace two O(NLAKES*NLINKSL) scans of LAKEIDM.
+      block
+        type(hash_t) :: lake_hash
+        integer(kind=int64) :: lval
+        logical :: lfound, lakeids_unique
+        integer :: ii
+
+        lakeids_unique = .true.
+        if (NLAKES > 0) then
+           call lake_hash%set_all_idx(LAKEIDM(1:NLAKES), NLAKES)
+           do ii = 1, NLAKES
+              call lake_hash%get(LAKEIDM(ii), lval, lfound)
+              if ((.not. lfound) .or. (int(lval) /= ii)) then
+                 lakeids_unique = .false.
+                 exit
+              endif
+           end do
+        endif
+
+        if (lakeids_unique) then
+           do k = 1, NLINKSL
+              if(LAKEIDA(k) .gt. 0) then
+                 ! first scan: if gtoLakeId(k) is a known lake, skip this link
+                 call lake_hash%get(gtoLakeId(k), lval, lfound)
+                 if (lfound) cycle
+                 ! second scan: credit the lake whose ID matches LAKEIDA(k)
+                 call lake_hash%get(LAKEIDA(k), lval, lfound)
+                 if (lfound) then
+                    i = int(lval)
+                    lakemask(i) = lakemask(i) + 1
+                 endif
+              endif
+           enddo
+        else
+           link_loop: do k = 1, NLINKSL
+              if(LAKEIDA(k) .gt. 0) then
+                 do i = 1, NLAKES
+                    if(gtoLakeId(k) .eq. LAKEIDM(i) )  cycle link_loop
+                 enddo
+                 do i = 1, NLAKES
+                    if(LAKEIDA(k) .eq. LAKEIDM(i) )  then
+                         lakemask(i) = lakemask(i) + 1
+                         cycle link_loop
+                    endif
+                 enddo
+              endif
+           enddo link_loop
+        endif
+
+        if (NLAKES > 0) call lake_hash%clear()
+      end block
 
        if(allocated(gtoLakeId_g)) deallocate(gtoLakeId_g)
        if(allocated(gtoLakeId)) deallocate(gtoLakeId)
