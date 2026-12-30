@@ -1318,7 +1318,7 @@ end subroutine drive_CHANNEL
      REAL :: Bw,z,AREA
      INTEGER :: idx
 
-     HEAD = (-Bw + sqrt(Bw**2 + 4*z*AREA)) / (2*z)
+     HEAD = 2.0*AREA / (Bw + sqrt(Bw*Bw + 4.0*z*AREA))
 
     END FUNCTION HEAD
 !=================================
